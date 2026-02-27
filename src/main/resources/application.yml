@@ -32,8 +32,13 @@ redis:
   key:
     admin: 'ums:admin'
     resourceList: 'ums:resourceList'
+    loginFailCount: 'ums:loginFailCount'
+    accountLock: 'ums:accountLock'
+    userToken: 'ums:userToken'
   expire:
     common: 86400 # 24小时
+    loginFailCount: 600 # 10分钟
+    accountLock: 1800 # 30分钟
 
 secure:
   ignored:

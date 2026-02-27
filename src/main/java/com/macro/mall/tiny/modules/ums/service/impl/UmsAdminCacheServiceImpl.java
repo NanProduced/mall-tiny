@@ -39,6 +39,16 @@ public class UmsAdminCacheServiceImpl implements UmsAdminCacheService {
     private String REDIS_KEY_ADMIN;
     @Value("${redis.key.resourceList}")
     private String REDIS_KEY_RESOURCE_LIST;
+    @Value("${redis.key.loginFailCount}")
+    private String REDIS_KEY_LOGIN_FAIL_COUNT;
+    @Value("${redis.key.accountLock}")
+    private String REDIS_KEY_ACCOUNT_LOCK;
+    @Value("${redis.key.userToken}")
+    private String REDIS_KEY_USER_TOKEN;
+    @Value("${redis.expire.loginFailCount}")
+    private Long REDIS_EXPIRE_LOGIN_FAIL_COUNT;
+    @Value("${redis.expire.accountLock}")
+    private Long REDIS_EXPIRE_ACCOUNT_LOCK;
 
     @Override
     public void delAdmin(Long adminId) {
@@ -111,5 +121,67 @@ public class UmsAdminCacheServiceImpl implements UmsAdminCacheService {
     public void setResourceList(Long adminId, List<UmsResource> resourceList) {
         String key = REDIS_DATABASE + ":" + REDIS_KEY_RESOURCE_LIST + ":" + adminId;
         redisService.set(key, resourceList, REDIS_EXPIRE);
+    }
+
+    @Override
+    public Integer getLoginFailCount(String username) {
+        String key = REDIS_DATABASE + ":" + REDIS_KEY_LOGIN_FAIL_COUNT + ":" + username;
+        Object count = redisService.get(key);
+        return count == null ? 0 : (Integer) count;
+    }
+
+    @Override
+    public void setLoginFailCount(String username, Integer count) {
+        String key = REDIS_DATABASE + ":" + REDIS_KEY_LOGIN_FAIL_COUNT + ":" + username;
+        redisService.set(key, count, REDIS_EXPIRE_LOGIN_FAIL_COUNT);
+    }
+
+    @Override
+    public void incrementLoginFailCount(String username) {
+        String key = REDIS_DATABASE + ":" + REDIS_KEY_LOGIN_FAIL_COUNT + ":" + username;
+        redisService.incr(key, 1);
+        redisService.expire(key, REDIS_EXPIRE_LOGIN_FAIL_COUNT);
+    }
+
+    @Override
+    public void clearLoginFailCount(String username) {
+        String key = REDIS_DATABASE + ":" + REDIS_KEY_LOGIN_FAIL_COUNT + ":" + username;
+        redisService.del(key);
+    }
+
+    @Override
+    public Boolean isAccountLocked(String username) {
+        String key = REDIS_DATABASE + ":" + REDIS_KEY_ACCOUNT_LOCK + ":" + username;
+        return redisService.hasKey(key);
+    }
+
+    @Override
+    public void lockAccount(String username, long lockTimeSeconds) {
+        String key = REDIS_DATABASE + ":" + REDIS_KEY_ACCOUNT_LOCK + ":" + username;
+        redisService.set(key, "locked", lockTimeSeconds);
+    }
+
+    @Override
+    public void unlockAccount(String username) {
+        String key = REDIS_DATABASE + ":" + REDIS_KEY_ACCOUNT_LOCK + ":" + username;
+        redisService.del(key);
+    }
+
+    @Override
+    public String getUserToken(String username) {
+        String key = REDIS_DATABASE + ":" + REDIS_KEY_USER_TOKEN + ":" + username;
+        return (String) redisService.get(key);
+    }
+
+    @Override
+    public void setUserToken(String username, String token) {
+        String key = REDIS_DATABASE + ":" + REDIS_KEY_USER_TOKEN + ":" + username;
+        redisService.set(key, token, REDIS_EXPIRE);
+    }
+
+    @Override
+    public void delUserToken(String username) {
+        String key = REDIS_DATABASE + ":" + REDIS_KEY_USER_TOKEN + ":" + username;
+        redisService.del(key);
     }
 }

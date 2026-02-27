@@ -21,6 +21,7 @@ import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
 import java.security.Principal;
 import java.util.HashMap;
 import java.util.List;
@@ -202,5 +203,23 @@ public class UmsAdminController {
     public CommonResult<List<UmsRole>> getRoleList(@PathVariable Long adminId) {
         List<UmsRole> roleList = adminService.getRoleList(adminId);
         return CommonResult.success(roleList);
+    }
+
+    @ApiOperation("导出用户列表")
+    @RequestMapping(value = "/export", method = RequestMethod.GET)
+    @ResponseBody
+    public void exportUserList(Principal principal, HttpServletResponse response) {
+        if (principal == null) {
+            throw new RuntimeException("未登录");
+        }
+        String username = principal.getName();
+        UmsAdmin currentAdmin = adminService.getAdminByUsername(username);
+        List<UmsRole> roleList = adminService.getRoleList(currentAdmin.getId());
+        boolean isSuperAdmin = roleList.stream()
+                .anyMatch(role -> "超级管理员".equals(role.getName()));
+        if (!isSuperAdmin) {
+            throw new RuntimeException("无权限导出用户列表");
+        }
+        adminService.exportUserList(response);
     }
 }

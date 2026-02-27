@@ -56,4 +56,54 @@ public interface UmsAdminCacheService {
      * 设置后台后台用户资源列表
      */
     void setResourceList(Long adminId, List<UmsResource> resourceList);
+
+    /**
+     * 获取登录失败次数
+     */
+    Integer getLoginFailCount(String username);
+
+    /**
+     * 设置登录失败次数
+     */
+    void setLoginFailCount(String username, Integer count);
+
+    /**
+     * 增加登录失败次数
+     */
+    void incrementLoginFailCount(String username);
+
+    /**
+     * 清除登录失败次数
+     */
+    void clearLoginFailCount(String username);
+
+    /**
+     * 检查账号是否被锁定
+     */
+    Boolean isAccountLocked(String username);
+
+    /**
+     * 锁定账号
+     */
+    void lockAccount(String username, long lockTimeSeconds);
+
+    /**
+     * 解锁账号
+     */
+    void unlockAccount(String username);
+
+    /**
+     * 获取用户的token
+     */
+    String getUserToken(String username);
+
+    /**
+     * 设置用户的token
+     */
+    void setUserToken(String username, String token);
+
+    /**
+     * 删除用户的token
+     */
+    void delUserToken(String username);
 }
