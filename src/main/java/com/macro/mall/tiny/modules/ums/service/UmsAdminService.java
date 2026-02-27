@@ -10,6 +10,7 @@ import com.macro.mall.tiny.modules.ums.model.UmsRole;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.transaction.annotation.Transactional;
 
+import javax.servlet.http.HttpServletResponse;
 import java.util.List;
 
 /**
@@ -86,4 +87,9 @@ public interface UmsAdminService extends IService<UmsAdmin> {
      * 获取缓存服务
      */
     UmsAdminCacheService getCacheService();
+
+    /**
+     * 导出用户列表Excel
+     */
+    void exportUserList(HttpServletResponse response);
 }

@@ -36,9 +36,14 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
 import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+
+import org.apache.poi.ss.usermodel.*;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 
 /**
  * 后台管理员管理Service实现类
@@ -47,6 +52,8 @@ import java.util.List;
 @Service
 public class UmsAdminServiceImpl extends ServiceImpl<UmsAdminMapper,UmsAdmin> implements UmsAdminService {
     private static final Logger LOGGER = LoggerFactory.getLogger(UmsAdminServiceImpl.class);
+    private static final int MAX_LOGIN_FAIL_COUNT = 5;
+    private static final long ACCOUNT_LOCK_TIME_SECONDS = 1800;
     @Autowired
     private JwtTokenUtil jwtTokenUtil;
     @Autowired
@@ -98,19 +105,33 @@ public class UmsAdminServiceImpl extends ServiceImpl<UmsAdminMapper,UmsAdmin> im
     @Override
     public String login(String username, String password) {
         String token = null;
-        //密码需要客户端加密后传递
+        UmsAdminCacheService cacheService = getCacheService();
         try {
+            if (cacheService.isAccountLocked(username)) {
+                Asserts.fail("账号已被锁定，请30分钟后再试");
+            }
             UserDetails userDetails = loadUserByUsername(username);
             if(!passwordEncoder.matches(password,userDetails.getPassword())){
+                int failCount = cacheService.getLoginFailCount(username) + 1;
+                cacheService.setLoginFailCount(username, failCount);
+                if (failCount >= MAX_LOGIN_FAIL_COUNT) {
+                    cacheService.lockAccount(username, ACCOUNT_LOCK_TIME_SECONDS);
+                    Asserts.fail("密码错误次数过多，账号已被锁定30分钟");
+                }
                 Asserts.fail("密码不正确");
             }
             if(!userDetails.isEnabled()){
                 Asserts.fail("帐号已被禁用");
             }
+            cacheService.clearLoginFailCount(username);
+            String oldToken = cacheService.getUserToken(username);
+            if (oldToken != null) {
+                cacheService.delUserToken(username);
+            }
             UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(userDetails, null, userDetails.getAuthorities());
             SecurityContextHolder.getContext().setAuthentication(authentication);
             token = jwtTokenUtil.generateToken(userDetails);
-//            updateLoginTimeByUsername(username);
+            cacheService.setUserToken(username, token);
             insertLoginLog(username);
         } catch (AuthenticationException e) {
             LOGGER.warn("登录异常:{}", e.getMessage());
@@ -267,5 +288,65 @@ public class UmsAdminServiceImpl extends ServiceImpl<UmsAdminMapper,UmsAdmin> im
     @Override
     public UmsAdminCacheService getCacheService() {
         return SpringUtil.getBean(UmsAdminCacheService.class);
+    }
+
+    @Override
+    public void exportUserList(HttpServletResponse response) {
+        try {
+            List<UmsAdmin> adminList = list();
+            Workbook workbook = new XSSFWorkbook();
+            Sheet sheet = workbook.createSheet("用户列表");
+            
+            String[] headers = {"ID", "用户名", "邮箱", "昵称", "备注", "创建时间", "最后登录时间", "状态"};
+            Row headerRow = sheet.createRow(0);
+            for (int i = 0; i < headers.length; i++) {
+                Cell cell = headerRow.createCell(i);
+                cell.setCellValue(headers[i]);
+            }
+            
+            int rowNum = 1;
+            for (UmsAdmin admin : adminList) {
+                Row row = sheet.createRow(rowNum++);
+                row.createCell(0).setCellValue(admin.getId());
+                row.createCell(1).setCellValue(admin.getUsername());
+                row.createCell(2).setCellValue(maskEmail(admin.getEmail()));
+                row.createCell(3).setCellValue(admin.getNickName());
+                row.createCell(4).setCellValue(admin.getNote());
+                row.createCell(5).setCellValue(formatDate(admin.getCreateTime()));
+                row.createCell(6).setCellValue(formatDate(admin.getLoginTime()));
+                row.createCell(7).setCellValue(admin.getStatus() == 1 ? "启用" : "禁用");
+            }
+            
+            response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+            response.setHeader("Content-Disposition", "attachment; filename=user_list.xlsx");
+            
+            OutputStream outputStream = response.getOutputStream();
+            workbook.write(outputStream);
+            workbook.close();
+            outputStream.close();
+        } catch (Exception e) {
+            LOGGER.error("导出用户列表失败", e);
+            throw new RuntimeException("导出用户列表失败");
+        }
+    }
+
+    private String maskEmail(String email) {
+        if (StrUtil.isEmpty(email)) {
+            return "";
+        }
+        int atIndex = email.indexOf("@");
+        if (atIndex <= 2) {
+            return email;
+        }
+        String prefix = email.substring(0, 2);
+        String suffix = email.substring(atIndex);
+        return prefix + "***" + suffix;
+    }
+
+    private String formatDate(Date date) {
+        if (date == null) {
+            return "";
+        }
+        return new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(date);
     }
 }
