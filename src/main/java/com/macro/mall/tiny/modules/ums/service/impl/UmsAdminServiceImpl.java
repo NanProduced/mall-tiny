@@ -284,9 +284,9 @@ public class UmsAdminServiceImpl extends ServiceImpl<UmsAdminMapper,UmsAdmin> im
         return adminList.stream().map(admin -> {
             UmsAdminExportVO vo = new UmsAdminExportVO();
             vo.setId(admin.getId());
-            vo.setUsername(admin.getUsername());
+            vo.setUsername(desensitizeUsername(admin.getUsername()));
             vo.setNickName(admin.getNickName());
-            vo.setEmail(admin.getEmail());
+            vo.setEmail(desensitizeEmail(admin.getEmail()));
             vo.setIcon(admin.getIcon());
             vo.setNote(admin.getNote());
             vo.setStatusText(admin.getStatus() != null && admin.getStatus() == 1 ? "启用" : "禁用");
@@ -294,5 +294,28 @@ public class UmsAdminServiceImpl extends ServiceImpl<UmsAdminMapper,UmsAdmin> im
             vo.setLoginTime(admin.getLoginTime());
             return vo;
         }).collect(Collectors.toList());
+    }
+
+    private String desensitizeUsername(String username) {
+        if (StrUtil.isEmpty(username)) {
+            return username;
+        }
+        if (username.length() <= 2) {
+            return username.charAt(0) + "*";
+        }
+        return username.charAt(0) + "***" + username.charAt(username.length() - 1);
+    }
+
+    private String desensitizeEmail(String email) {
+        if (StrUtil.isEmpty(email) || !email.contains("@")) {
+            return email;
+        }
+        String[] parts = email.split("@");
+        String name = parts[0];
+        String domain = parts[1];
+        if (name.length() <= 2) {
+            return name.charAt(0) + "***@" + domain;
+        }
+        return name.substring(0, 2) + "***@" + domain;
     }
 }

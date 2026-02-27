@@ -213,7 +213,30 @@ public class UmsAdminController {
 
     @ApiOperation("导出用户列表")
     @RequestMapping(value = "/export", method = RequestMethod.GET)
-    public void export(HttpServletResponse response) throws IOException {
+    public void export(HttpServletResponse response, Principal principal) throws IOException {
+        if (principal == null) {
+            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+            response.setContentType("application/json;charset=UTF-8");
+            response.getWriter().write("{\"code\":401,\"message\":\"未登录或登录已过期\"}");
+            return;
+        }
+        String username = principal.getName();
+        UmsAdmin umsAdmin = adminService.getAdminByUsername(username);
+        if (umsAdmin == null) {
+            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+            response.setContentType("application/json;charset=UTF-8");
+            response.getWriter().write("{\"code\":401,\"message\":\"用户不存在\"}");
+            return;
+        }
+        List<UmsRole> roleList = adminService.getRoleList(umsAdmin.getId());
+        boolean isSuperAdmin = roleList.stream()
+                .anyMatch(role -> "超级管理员".equals(role.getName()));
+        if (!isSuperAdmin) {
+            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+            response.setContentType("application/json;charset=UTF-8");
+            response.getWriter().write("{\"code\":403,\"message\":\"仅超级管理员可以导出用户列表\"}");
+            return;
+        }
         response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
         response.setCharacterEncoding("utf-8");
         String fileName = URLEncoder.encode("管理员列表_" + new SimpleDateFormat("yyyyMMddHHmmss").format(new Date()), "UTF-8").replaceAll("\\+", "%20");
