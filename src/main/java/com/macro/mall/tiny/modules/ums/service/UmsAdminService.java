@@ -2,6 +2,7 @@ package com.macro.mall.tiny.modules.ums.service;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.IService;
+import com.macro.mall.tiny.modules.ums.dto.UmsAdminExportDTO;
 import com.macro.mall.tiny.modules.ums.dto.UmsAdminParam;
 import com.macro.mall.tiny.modules.ums.dto.UpdateAdminPasswordParam;
 import com.macro.mall.tiny.modules.ums.model.UmsAdmin;
@@ -10,6 +11,8 @@ import com.macro.mall.tiny.modules.ums.model.UmsRole;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.transaction.annotation.Transactional;
 
+import javax.servlet.http.HttpServletResponse;
+import java.io.IOException;
 import java.util.List;
 
 /**
@@ -86,4 +89,27 @@ public interface UmsAdminService extends IService<UmsAdmin> {
      * 获取缓存服务
      */
     UmsAdminCacheService getCacheService();
+
+    /**
+     * 导出用户列表（超级管理员权限）
+     *
+     * @param response HTTP响应
+     * @param keyword  搜索关键词
+     * @throws IOException IO异常
+     */
+    void exportUserList(HttpServletResponse response, String keyword) throws IOException;
+
+    /**
+     * 检查当前用户是否为超级管理员
+     *
+     * @return true-是超级管理员
+     */
+    boolean isSuperAdmin();
+
+    /**
+     * 登出
+     *
+     * @param username 用户名
+     */
+    void logout(String username);
 }

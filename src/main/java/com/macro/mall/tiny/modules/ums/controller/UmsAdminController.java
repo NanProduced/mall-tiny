@@ -16,11 +16,14 @@ import io.swagger.annotations.ApiOperation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Controller;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+import java.io.IOException;
 import java.security.Principal;
 import java.util.HashMap;
 import java.util.List;
@@ -36,6 +39,7 @@ import java.util.stream.Collectors;
 @Tag(name = "UmsAdminController",description = "后台用户管理")
 @RequestMapping("/admin")
 public class UmsAdminController {
+    private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(UmsAdminController.class);
     @Value("${jwt.tokenHeader}")
     private String tokenHeader;
     @Value("${jwt.tokenHead}")
@@ -109,7 +113,10 @@ public class UmsAdminController {
     @ApiOperation(value = "登出功能")
     @RequestMapping(value = "/logout", method = RequestMethod.POST)
     @ResponseBody
-    public CommonResult logout() {
+    public CommonResult logout(Principal principal) {
+        if (principal != null) {
+            adminService.logout(principal.getName());
+        }
         return CommonResult.success(null);
     }
 
@@ -202,5 +209,19 @@ public class UmsAdminController {
     public CommonResult<List<UmsRole>> getRoleList(@PathVariable Long adminId) {
         List<UmsRole> roleList = adminService.getRoleList(adminId);
         return CommonResult.success(roleList);
+    }
+
+    @ApiOperation("导出用户列表（超级管理员权限）")
+    @RequestMapping(value = "/export", method = RequestMethod.GET)
+    public void exportUserList(@RequestParam(value = "keyword", required = false) String keyword,
+                               HttpServletResponse response) throws IOException {
+        // 检查是否为超级管理员
+        if (!adminService.isSuperAdmin()) {
+            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+            response.setContentType("application/json;charset=UTF-8");
+            response.getWriter().write("{\"code\":403,\"message\":\"只有超级管理员才能导出用户列表\"}");
+            return;
+        }
+        adminService.exportUserList(response, keyword);
     }
 }
