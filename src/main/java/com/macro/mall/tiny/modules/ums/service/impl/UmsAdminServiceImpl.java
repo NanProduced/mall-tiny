@@ -16,8 +16,10 @@ import com.macro.mall.tiny.modules.ums.mapper.UmsResourceMapper;
 import com.macro.mall.tiny.modules.ums.mapper.UmsRoleMapper;
 import com.macro.mall.tiny.modules.ums.model.*;
 import com.macro.mall.tiny.modules.ums.service.UmsAdminCacheService;
+import com.macro.mall.tiny.modules.ums.service.UmsAdminLoginService;
 import com.macro.mall.tiny.modules.ums.service.UmsAdminRoleRelationService;
 import com.macro.mall.tiny.modules.ums.service.UmsAdminService;
+import com.macro.mall.tiny.modules.ums.vo.UmsAdminExportVO;
 import com.macro.mall.tiny.security.util.JwtTokenUtil;
 import com.macro.mall.tiny.security.util.SpringUtil;
 import org.slf4j.Logger;
@@ -39,6 +41,7 @@ import javax.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.stream.Collectors;
 
 /**
  * 后台管理员管理Service实现类
@@ -59,6 +62,8 @@ public class UmsAdminServiceImpl extends ServiceImpl<UmsAdminMapper,UmsAdmin> im
     private UmsRoleMapper roleMapper;
     @Autowired
     private UmsResourceMapper resourceMapper;
+    @Autowired
+    private UmsAdminLoginService adminLoginService;
 
     @Override
     public UmsAdmin getAdminByUsername(String username) {
@@ -98,10 +103,13 @@ public class UmsAdminServiceImpl extends ServiceImpl<UmsAdminMapper,UmsAdmin> im
     @Override
     public String login(String username, String password) {
         String token = null;
-        //密码需要客户端加密后传递
+        if (adminLoginService.isAccountLocked(username)) {
+            Asserts.fail("账号已被锁定，请30分钟后重试");
+        }
         try {
             UserDetails userDetails = loadUserByUsername(username);
             if(!passwordEncoder.matches(password,userDetails.getPassword())){
+                adminLoginService.recordLoginFailed(username);
                 Asserts.fail("密码不正确");
             }
             if(!userDetails.isEnabled()){
@@ -110,7 +118,8 @@ public class UmsAdminServiceImpl extends ServiceImpl<UmsAdminMapper,UmsAdmin> im
             UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(userDetails, null, userDetails.getAuthorities());
             SecurityContextHolder.getContext().setAuthentication(authentication);
             token = jwtTokenUtil.generateToken(userDetails);
-//            updateLoginTimeByUsername(username);
+            adminLoginService.clearLoginFailed(username);
+            adminLoginService.invalidateOldToken(username, token);
             insertLoginLog(username);
         } catch (AuthenticationException e) {
             LOGGER.warn("登录异常:{}", e.getMessage());
@@ -267,5 +276,46 @@ public class UmsAdminServiceImpl extends ServiceImpl<UmsAdminMapper,UmsAdmin> im
     @Override
     public UmsAdminCacheService getCacheService() {
         return SpringUtil.getBean(UmsAdminCacheService.class);
+    }
+
+    @Override
+    public List<UmsAdminExportVO> exportAll() {
+        List<UmsAdmin> adminList = list();
+        return adminList.stream().map(admin -> {
+            UmsAdminExportVO vo = new UmsAdminExportVO();
+            vo.setId(admin.getId());
+            vo.setUsername(desensitizeUsername(admin.getUsername()));
+            vo.setNickName(admin.getNickName());
+            vo.setEmail(desensitizeEmail(admin.getEmail()));
+            vo.setIcon(admin.getIcon());
+            vo.setNote(admin.getNote());
+            vo.setStatusText(admin.getStatus() != null && admin.getStatus() == 1 ? "启用" : "禁用");
+            vo.setCreateTime(admin.getCreateTime());
+            vo.setLoginTime(admin.getLoginTime());
+            return vo;
+        }).collect(Collectors.toList());
+    }
+
+    private String desensitizeUsername(String username) {
+        if (StrUtil.isEmpty(username)) {
+            return username;
+        }
+        if (username.length() <= 2) {
+            return username.charAt(0) + "*";
+        }
+        return username.charAt(0) + "***" + username.charAt(username.length() - 1);
+    }
+
+    private String desensitizeEmail(String email) {
+        if (StrUtil.isEmpty(email) || !email.contains("@")) {
+            return email;
+        }
+        String[] parts = email.split("@");
+        String name = parts[0];
+        String domain = parts[1];
+        if (name.length() <= 2) {
+            return name.charAt(0) + "***@" + domain;
+        }
+        return name.substring(0, 2) + "***@" + domain;
     }
 }
