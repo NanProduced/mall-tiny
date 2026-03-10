@@ -29,6 +29,7 @@ public class JwtTokenUtil {
     private static final Logger LOGGER = LoggerFactory.getLogger(JwtTokenUtil.class);
     private static final String CLAIM_KEY_USERNAME = "sub";
     private static final String CLAIM_KEY_CREATED = "created";
+    private static final String CLAIM_KEY_TOKEN_ID = "tokenId";
     @Value("${jwt.secret}")
     private String secret;
     @Value("${jwt.expiration}")
@@ -118,7 +119,22 @@ public class JwtTokenUtil {
         Map<String, Object> claims = new HashMap<>();
         claims.put(CLAIM_KEY_USERNAME, userDetails.getUsername());
         claims.put(CLAIM_KEY_CREATED, new Date());
+        claims.put(CLAIM_KEY_TOKEN_ID, java.util.UUID.randomUUID().toString());
         return generateToken(claims);
+    }
+
+    /**
+     * 从token中获取tokenId
+     */
+    public String getTokenIdFromToken(String token) {
+        String tokenId;
+        try {
+            Claims claims = getClaimsFromToken(token);
+            tokenId = claims.get(CLAIM_KEY_TOKEN_ID, String.class);
+        } catch (Exception e) {
+            tokenId = null;
+        }
+        return tokenId;
     }
 
     /**
