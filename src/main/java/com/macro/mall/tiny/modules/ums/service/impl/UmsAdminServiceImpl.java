@@ -2,11 +2,13 @@ package com.macro.mall.tiny.modules.ums.service.impl;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
+import com.alibaba.excel.EasyExcel;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.macro.mall.tiny.common.exception.Asserts;
+import com.macro.mall.tiny.common.service.RedisService;
 import com.macro.mall.tiny.domain.AdminUserDetails;
 import com.macro.mall.tiny.modules.ums.dto.UmsAdminParam;
 import com.macro.mall.tiny.modules.ums.dto.UpdateAdminPasswordParam;
@@ -18,12 +20,14 @@ import com.macro.mall.tiny.modules.ums.model.*;
 import com.macro.mall.tiny.modules.ums.service.UmsAdminCacheService;
 import com.macro.mall.tiny.modules.ums.service.UmsAdminRoleRelationService;
 import com.macro.mall.tiny.modules.ums.service.UmsAdminService;
+import com.macro.mall.tiny.modules.ums.vo.UmsAdminExcelVO;
 import com.macro.mall.tiny.security.util.JwtTokenUtil;
 import com.macro.mall.tiny.security.util.SpringUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -36,9 +40,11 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
 import javax.servlet.http.HttpServletRequest;
+import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.stream.Collectors;
 
 /**
  * 后台管理员管理Service实现类
@@ -59,6 +65,20 @@ public class UmsAdminServiceImpl extends ServiceImpl<UmsAdminMapper,UmsAdmin> im
     private UmsRoleMapper roleMapper;
     @Autowired
     private UmsResourceMapper resourceMapper;
+    @Autowired
+    private RedisService redisService;
+
+    // 登录防爆破配置
+    @Value("${login.fail.max-count:5}")
+    private int maxLoginFailCount;
+    @Value("${login.fail.lock-time:30}")
+    private int lockTimeMinutes;
+    @Value("${login.fail.window-time:10}")
+    private int windowTimeMinutes;
+
+    private static final String LOGIN_FAIL_COUNT_KEY = "login:fail:count:";
+    private static final String LOGIN_LOCK_KEY = "login:lock:";
+    private static final String USER_TOKEN_KEY = "user:token:";
 
     @Override
     public UmsAdmin getAdminByUsername(String username) {
@@ -100,8 +120,14 @@ public class UmsAdminServiceImpl extends ServiceImpl<UmsAdminMapper,UmsAdmin> im
         String token = null;
         //密码需要客户端加密后传递
         try {
+            // 检查账号是否被锁定
+            if(isAccountLocked(username)){
+                Asserts.fail("账号已被锁定，请" + lockTimeMinutes + "分钟后再试");
+            }
             UserDetails userDetails = loadUserByUsername(username);
             if(!passwordEncoder.matches(password,userDetails.getPassword())){
+                // 增加登录失败次数
+                incrementLoginFailCount(username);
                 Asserts.fail("密码不正确");
             }
             if(!userDetails.isEnabled()){
@@ -112,6 +138,11 @@ public class UmsAdminServiceImpl extends ServiceImpl<UmsAdminMapper,UmsAdmin> im
             token = jwtTokenUtil.generateToken(userDetails);
 //            updateLoginTimeByUsername(username);
             insertLoginLog(username);
+            // 登录成功，重置失败次数
+            resetLoginFailCount(username);
+            // 存储当前tokenId到Redis，实现互斥登录
+            String tokenId = jwtTokenUtil.getTokenIdFromToken(token);
+            redisService.set(USER_TOKEN_KEY + username, tokenId);
         } catch (AuthenticationException e) {
             LOGGER.warn("登录异常:{}", e.getMessage());
         }
@@ -267,5 +298,82 @@ public class UmsAdminServiceImpl extends ServiceImpl<UmsAdminMapper,UmsAdmin> im
     @Override
     public UmsAdminCacheService getCacheService() {
         return SpringUtil.getBean(UmsAdminCacheService.class);
+    }
+
+    @Override
+    public void incrementLoginFailCount(String username) {
+        String key = LOGIN_FAIL_COUNT_KEY + username;
+        Long count = redisService.incr(key, 1);
+        if(count == 1){
+            redisService.expire(key, windowTimeMinutes * 60);
+        }
+        // 如果达到最大失败次数，锁定账号
+        if(count >= maxLoginFailCount){
+            String lockKey = LOGIN_LOCK_KEY + username;
+            redisService.set(lockKey, "locked", lockTimeMinutes * 60);
+            // 清除失败次数计数
+            redisService.del(key);
+        }
+    }
+
+    @Override
+    public boolean isAccountLocked(String username) {
+        String lockKey = LOGIN_LOCK_KEY + username;
+        return redisService.hasKey(lockKey);
+    }
+
+    @Override
+    public void resetLoginFailCount(String username) {
+        String key = LOGIN_FAIL_COUNT_KEY + username;
+        redisService.del(key);
+    }
+
+    @Override
+    public byte[] export(String keyword) {
+        QueryWrapper<UmsAdmin> wrapper = new QueryWrapper<>();
+        LambdaQueryWrapper<UmsAdmin> lambda = wrapper.lambda();
+        if(StrUtil.isNotEmpty(keyword)){
+            lambda.like(UmsAdmin::getUsername,keyword);
+            lambda.or().like(UmsAdmin::getNickName,keyword);
+        }
+        List<UmsAdmin> adminList = list(wrapper);
+        List<UmsAdminExcelVO> excelVOList = adminList.stream()
+                .map(this::convertToExcelVO)
+                .collect(Collectors.toList());
+        
+        try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            EasyExcel.write(out, UmsAdminExcelVO.class)
+                    .sheet("用户列表")
+                    .doWrite(excelVOList);
+            return out.toByteArray();
+        } catch (Exception e) {
+            LOGGER.error("导出用户列表失败", e);
+            throw new RuntimeException("导出用户列表失败", e);
+        }
+    }
+    
+    private UmsAdminExcelVO convertToExcelVO(UmsAdmin admin) {
+        UmsAdminExcelVO vo = new UmsAdminExcelVO();
+        BeanUtils.copyProperties(admin, vo);
+        // 数据脱敏
+        vo.setEmail(desensitizeEmail(admin.getEmail()));
+        vo.setStatus(admin.getStatus() == 1 ? "启用" : "禁用");
+        return vo;
+    }
+    
+    private String desensitizeEmail(String email) {
+        if (StrUtil.isEmpty(email)) {
+            return email;
+        }
+        int atIndex = email.indexOf("@");
+        if (atIndex <= 1) {
+            return email;
+        }
+        String prefix = email.substring(0, atIndex);
+        String suffix = email.substring(atIndex);
+        if (prefix.length() <= 2) {
+            return prefix.charAt(0) + "***" + suffix;
+        }
+        return prefix.substring(0, 2) + "***" + suffix;
     }
 }

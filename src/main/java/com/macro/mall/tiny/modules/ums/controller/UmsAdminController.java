@@ -16,11 +16,16 @@ import io.swagger.annotations.ApiOperation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import javax.servlet.http.HttpServletRequest;
+import java.io.UnsupportedEncodingException;
+import java.net.URLEncoder;
 import java.security.Principal;
 import java.util.HashMap;
 import java.util.List;
@@ -202,5 +207,37 @@ public class UmsAdminController {
     public CommonResult<List<UmsRole>> getRoleList(@PathVariable Long adminId) {
         List<UmsRole> roleList = adminService.getRoleList(adminId);
         return CommonResult.success(roleList);
+    }
+
+    @ApiOperation("导出用户列表")
+    @RequestMapping(value = "/export", method = RequestMethod.GET)
+    public ResponseEntity<byte[]> export(@RequestParam(value = "keyword", required = false) String keyword, Principal principal) {
+        // 校验是否为超级管理员
+        if (!isSuperAdmin(principal.getName())) {
+            return new ResponseEntity<>(HttpStatus.FORBIDDEN);
+        }
+        byte[] excelBytes = adminService.export(keyword);
+        HttpHeaders headers = new HttpHeaders();
+        try {
+            String fileName = URLEncoder.encode("用户列表.xlsx", "UTF-8");
+            headers.add(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + fileName);
+            headers.add(HttpHeaders.CONTENT_TYPE, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        } catch (UnsupportedEncodingException e) {
+            e.printStackTrace();
+        }
+        return new ResponseEntity<>(excelBytes, headers, HttpStatus.OK);
+    }
+
+    /**
+     * 判断用户是否为超级管理员
+     */
+    private boolean isSuperAdmin(String username) {
+        UmsAdmin admin = adminService.getAdminByUsername(username);
+        if (admin == null) {
+            return false;
+        }
+        // 超级管理员角色ID为5
+        return adminService.getRoleList(admin.getId()).stream()
+                .anyMatch(role -> role.getId().equals(5L));
     }
 }

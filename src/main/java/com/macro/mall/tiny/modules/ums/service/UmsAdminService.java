@@ -86,4 +86,26 @@ public interface UmsAdminService extends IService<UmsAdmin> {
      * 获取缓存服务
      */
     UmsAdminCacheService getCacheService();
+
+    /**
+     * 增加登录失败次数
+     */
+    void incrementLoginFailCount(String username);
+
+    /**
+     * 检查账号是否被锁定
+     */
+    boolean isAccountLocked(String username);
+
+    /**
+     * 重置登录失败次数
+     */
+    void resetLoginFailCount(String username);
+
+    /**
+     * 导出用户列表
+     * @param keyword 关键词
+     * @return Excel文件字节数组
+     */
+    byte[] export(String keyword);
 }
