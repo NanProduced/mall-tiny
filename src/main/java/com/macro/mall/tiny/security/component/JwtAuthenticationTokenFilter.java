@@ -1,5 +1,9 @@
 package com.macro.mall.tiny.security.component;
 
+import cn.hutool.json.JSONUtil;
+import com.macro.mall.tiny.common.api.CommonResult;
+import com.macro.mall.tiny.common.constant.RedisKeyConstants;
+import com.macro.mall.tiny.common.service.RedisService;
 import com.macro.mall.tiny.security.util.JwtTokenUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -10,7 +14,6 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
-import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import javax.servlet.FilterChain;
@@ -29,6 +32,8 @@ public class JwtAuthenticationTokenFilter extends OncePerRequestFilter {
     private UserDetailsService userDetailsService;
     @Autowired
     private JwtTokenUtil jwtTokenUtil;
+    @Autowired
+    private RedisService redisService;
     @Value("${jwt.tokenHeader}")
     private String tokenHeader;
     @Value("${jwt.tokenHead}")
@@ -40,10 +45,21 @@ public class JwtAuthenticationTokenFilter extends OncePerRequestFilter {
                                     FilterChain chain) throws ServletException, IOException {
         String authHeader = request.getHeader(this.tokenHeader);
         if (authHeader != null && authHeader.startsWith(this.tokenHead)) {
-            String authToken = authHeader.substring(this.tokenHead.length());// The part after "Bearer "
+            String authToken = authHeader.substring(this.tokenHead.length());
             String username = jwtTokenUtil.getUserNameFromToken(authToken);
             LOGGER.info("checking username:{}", username);
             if (username != null && SecurityContextHolder.getContext().getAuthentication() == null) {
+                // 互斥登录验证：检查当前token是否为用户的有效token
+                if (!validateUserToken(username, authToken)) {
+                    LOGGER.warn("token已失效:{}", username);
+                    response.setHeader("Access-Control-Allow-Origin", "*");
+                    response.setHeader("Cache-Control", "no-cache");
+                    response.setCharacterEncoding("UTF-8");
+                    response.setContentType("application/json");
+                    response.getWriter().println(JSONUtil.parse(CommonResult.unauthorized("Token已失效，请重新登录")));
+                    response.getWriter().flush();
+                    return;
+                }
                 UserDetails userDetails = this.userDetailsService.loadUserByUsername(username);
                 if (jwtTokenUtil.validateToken(authToken, userDetails)) {
                     UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(userDetails, null, userDetails.getAuthorities());
@@ -54,5 +70,17 @@ public class JwtAuthenticationTokenFilter extends OncePerRequestFilter {
             }
         }
         chain.doFilter(request, response);
+    }
+
+    /**
+     * 验证用户token是否有效（互斥登录）
+     */
+    private boolean validateUserToken(String username, String token) {
+        String tokenKey = RedisKeyConstants.REDIS_KEY_USER_TOKEN + username;
+        Object storedToken = redisService.get(tokenKey);
+        if (storedToken == null) {
+            return false;
+        }
+        return token.equals(storedToken.toString());
     }
 }

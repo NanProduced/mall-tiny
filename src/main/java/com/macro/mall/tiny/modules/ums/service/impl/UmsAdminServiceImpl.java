@@ -6,7 +6,9 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.macro.mall.tiny.common.constant.RedisKeyConstants;
 import com.macro.mall.tiny.common.exception.Asserts;
+import com.macro.mall.tiny.common.service.RedisService;
 import com.macro.mall.tiny.domain.AdminUserDetails;
 import com.macro.mall.tiny.modules.ums.dto.UmsAdminParam;
 import com.macro.mall.tiny.modules.ums.dto.UpdateAdminPasswordParam;
@@ -24,6 +26,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -39,6 +42,7 @@ import javax.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 后台管理员管理Service实现类
@@ -59,6 +63,14 @@ public class UmsAdminServiceImpl extends ServiceImpl<UmsAdminMapper,UmsAdmin> im
     private UmsRoleMapper roleMapper;
     @Autowired
     private UmsResourceMapper resourceMapper;
+    @Autowired
+    private RedisService redisService;
+    @Value("${jwt.tokenHead}")
+    private String tokenHead;
+
+    private static final int MAX_LOGIN_FAIL_COUNT = 5;
+    private static final int LOGIN_FAIL_EXPIRE_MINUTES = 10;
+    private static final int ACCOUNT_LOCK_MINUTES = 30;
 
     @Override
     public UmsAdmin getAdminByUsername(String username) {
@@ -97,25 +109,79 @@ public class UmsAdminServiceImpl extends ServiceImpl<UmsAdminMapper,UmsAdmin> im
 
     @Override
     public String login(String username, String password) {
+        // 检查账号是否被锁定
+        String lockKey = RedisKeyConstants.REDIS_KEY_ACCOUNT_LOCK + username;
+        if (redisService.hasKey(lockKey)) {
+            Asserts.fail("账号已被锁定，请在" + ACCOUNT_LOCK_MINUTES + "分钟后再试");
+        }
+
         String token = null;
-        //密码需要客户端加密后传递
+        // 密码需要客户端加密后传递
         try {
             UserDetails userDetails = loadUserByUsername(username);
-            if(!passwordEncoder.matches(password,userDetails.getPassword())){
+            if (!passwordEncoder.matches(password, userDetails.getPassword())) {
+                // 登录失败，增加失败计数
+                incrementLoginFailCount(username);
                 Asserts.fail("密码不正确");
             }
-            if(!userDetails.isEnabled()){
+            if (!userDetails.isEnabled()) {
                 Asserts.fail("帐号已被禁用");
             }
+            // 登录成功，清除失败计数
+            clearLoginFailCount(username);
+
             UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(userDetails, null, userDetails.getAuthorities());
             SecurityContextHolder.getContext().setAuthentication(authentication);
             token = jwtTokenUtil.generateToken(userDetails);
-//            updateLoginTimeByUsername(username);
+
+            // 互斥登录：保存当前用户的有效token，使旧token失效
+            saveUserToken(username, token);
+
+            updateLoginTimeByUsername(username);
             insertLoginLog(username);
         } catch (AuthenticationException e) {
             LOGGER.warn("登录异常:{}", e.getMessage());
+            incrementLoginFailCount(username);
         }
         return token;
+    }
+
+    /**
+     * 增加登录失败计数
+     */
+    private void incrementLoginFailCount(String username) {
+        String countKey = RedisKeyConstants.REDIS_KEY_LOGIN_FAIL_COUNT + username;
+        Long count = redisService.incr(countKey, 1);
+        if (count == 1) {
+            redisService.expire(countKey, LOGIN_FAIL_EXPIRE_MINUTES * 60);
+        }
+        // 如果达到最大失败次数，锁定账号
+        if (count >= MAX_LOGIN_FAIL_COUNT) {
+            String lockKey = RedisKeyConstants.REDIS_KEY_ACCOUNT_LOCK + username;
+            redisService.set(lockKey, true, ACCOUNT_LOCK_MINUTES * 60);
+            redisService.del(countKey);
+        }
+    }
+
+    /**
+     * 清除登录失败计数
+     */
+    private void clearLoginFailCount(String username) {
+        String countKey = RedisKeyConstants.REDIS_KEY_LOGIN_FAIL_COUNT + username;
+        redisService.del(countKey);
+    }
+
+    /**
+     * 保存用户有效token（互斥登录）
+     */
+    private void saveUserToken(String username, String token) {
+        String tokenKey = RedisKeyConstants.REDIS_KEY_USER_TOKEN + username;
+        // 获取token的过期时间（秒）
+        Date expiredDate = jwtTokenUtil.getExpiredDateFromToken(token);
+        long expireSeconds = (expiredDate.getTime() - System.currentTimeMillis()) / 1000;
+        if (expireSeconds > 0) {
+            redisService.set(tokenKey, token, expireSeconds);
+        }
     }
 
     /**
@@ -147,7 +213,15 @@ public class UmsAdminServiceImpl extends ServiceImpl<UmsAdminMapper,UmsAdmin> im
 
     @Override
     public String refreshToken(String oldToken) {
-        return jwtTokenUtil.refreshHeadToken(oldToken);
+        // oldToken包含tokenHead，先提取实际token用于获取用户名
+        String token = oldToken.substring(tokenHead.length());
+        String username = jwtTokenUtil.getUserNameFromToken(token);
+        String newToken = jwtTokenUtil.refreshHeadToken(oldToken);
+        // 如果刷新成功，更新Redis中的token
+        if (newToken != null && username != null) {
+            saveUserToken(username, newToken);
+        }
+        return newToken;
     }
 
     @Override
@@ -267,5 +341,23 @@ public class UmsAdminServiceImpl extends ServiceImpl<UmsAdminMapper,UmsAdmin> im
     @Override
     public UmsAdminCacheService getCacheService() {
         return SpringUtil.getBean(UmsAdminCacheService.class);
+    }
+
+    @Override
+    public List<UmsAdmin> exportList(String keyword) {
+        QueryWrapper<UmsAdmin> wrapper = new QueryWrapper<>();
+        LambdaQueryWrapper<UmsAdmin> lambda = wrapper.lambda();
+        if(StrUtil.isNotEmpty(keyword)){
+            lambda.like(UmsAdmin::getUsername,keyword);
+            lambda.or().like(UmsAdmin::getNickName,keyword);
+        }
+        return list(wrapper);
+    }
+
+    @Override
+    public void logout(String username) {
+        // 清除Redis中的token
+        String tokenKey = RedisKeyConstants.REDIS_KEY_USER_TOKEN + username;
+        redisService.del(tokenKey);
     }
 }
