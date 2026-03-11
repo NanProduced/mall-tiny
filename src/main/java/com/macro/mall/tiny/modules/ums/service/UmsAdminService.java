@@ -17,6 +17,11 @@ import java.util.List;
  * Created by macro on 2018/4/26.
  */
 public interface UmsAdminService extends IService<UmsAdmin> {
+
+    /**
+     * 导出用户列表
+     */
+    List<UmsAdmin> exportList(String keyword);
     /**
      * 根据用户名获取后台管理员
      */
@@ -86,4 +91,9 @@ public interface UmsAdminService extends IService<UmsAdmin> {
      * 获取缓存服务
      */
     UmsAdminCacheService getCacheService();
+
+    /**
+     * 登出功能
+     */
+    void logout(String username);
 }

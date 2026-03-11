@@ -1,9 +1,11 @@
 package com.macro.mall.tiny.modules.ums.controller;
 
 import cn.hutool.core.collection.CollUtil;
+import com.alibaba.excel.EasyExcel;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.macro.mall.tiny.common.api.CommonPage;
 import com.macro.mall.tiny.common.api.CommonResult;
+import com.macro.mall.tiny.modules.ums.dto.UmsAdminExportDTO;
 import com.macro.mall.tiny.modules.ums.dto.UmsAdminLoginParam;
 import com.macro.mall.tiny.modules.ums.dto.UmsAdminParam;
 import com.macro.mall.tiny.modules.ums.dto.UpdateAdminPasswordParam;
@@ -21,6 +23,9 @@ import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.net.URLEncoder;
 import java.security.Principal;
 import java.util.HashMap;
 import java.util.List;
@@ -109,7 +114,11 @@ public class UmsAdminController {
     @ApiOperation(value = "登出功能")
     @RequestMapping(value = "/logout", method = RequestMethod.POST)
     @ResponseBody
-    public CommonResult logout() {
+    public CommonResult logout(Principal principal) {
+        if (principal != null) {
+            String username = principal.getName();
+            adminService.logout(username);
+        }
         return CommonResult.success(null);
     }
 
@@ -202,5 +211,64 @@ public class UmsAdminController {
     public CommonResult<List<UmsRole>> getRoleList(@PathVariable Long adminId) {
         List<UmsRole> roleList = adminService.getRoleList(adminId);
         return CommonResult.success(roleList);
+    }
+
+    @ApiOperation("导出用户列表（超级管理员）")
+    @RequestMapping(value = "/export", method = RequestMethod.GET)
+    public void export(@RequestParam(value = "keyword", required = false) String keyword,
+                       HttpServletResponse response,
+                       Principal principal) throws IOException {
+        // 判断当前用户是否是超级管理员
+        if (!isSuperAdmin(principal)) {
+            response.setContentType("application/json");
+            response.setCharacterEncoding("UTF-8");
+            response.getWriter().write("{\"code\":403,\"message\":\"无权限执行此操作\"}");
+            return;
+        }
+
+        // 查询用户列表
+        List<UmsAdmin> adminList = adminService.exportList(keyword);
+        // 转换为导出DTO
+        List<UmsAdminExportDTO> exportList = adminList.stream().map(admin -> {
+            UmsAdminExportDTO dto = new UmsAdminExportDTO();
+            dto.setId(admin.getId());
+            dto.setUsername(admin.getUsername());
+            dto.setNickName(admin.getNickName());
+            dto.setEmail(admin.getEmail());
+            dto.setCreateTime(admin.getCreateTime());
+            dto.setLoginTime(admin.getLoginTime());
+            dto.setStatus(admin.getStatus());
+            return dto;
+        }).collect(Collectors.toList());
+
+        // 设置响应头
+        response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        response.setCharacterEncoding("utf-8");
+        String fileName = URLEncoder.encode("用户列表_" + System.currentTimeMillis(), "UTF-8").replaceAll("\\+", "%20");
+        response.setHeader("Content-disposition", "attachment;filename*=utf-8''" + fileName + ".xlsx");
+
+        // 导出Excel
+        EasyExcel.write(response.getOutputStream(), UmsAdminExportDTO.class)
+                .sheet("用户列表")
+                .doWrite(exportList);
+    }
+
+    /**
+     * 判断当前用户是否是超级管理员
+     */
+    private boolean isSuperAdmin(Principal principal) {
+        if (principal == null) {
+            return false;
+        }
+        String username = principal.getName();
+        UmsAdmin admin = adminService.getAdminByUsername(username);
+        if (admin == null) {
+            return false;
+        }
+        List<UmsRole> roleList = adminService.getRoleList(admin.getId());
+        if (CollUtil.isEmpty(roleList)) {
+            return false;
+        }
+        return roleList.stream().anyMatch(role -> "超级管理员".equals(role.getName()));
     }
 }

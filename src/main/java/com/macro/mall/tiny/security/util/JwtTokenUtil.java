@@ -50,7 +50,7 @@ public class JwtTokenUtil {
     /**
      * 从token中获取JWT中的负载
      */
-    private Claims getClaimsFromToken(String token) {
+    protected Claims getClaimsFromToken(String token) {
         Claims claims = null;
         try {
             claims = Jwts.parser()
@@ -101,14 +101,6 @@ public class JwtTokenUtil {
     private boolean isTokenExpired(String token) {
         Date expiredDate = getExpiredDateFromToken(token);
         return expiredDate.before(new Date());
-    }
-
-    /**
-     * 从token中获取过期时间
-     */
-    private Date getExpiredDateFromToken(String token) {
-        Claims claims = getClaimsFromToken(token);
-        return claims.getExpiration();
     }
 
     /**
@@ -166,5 +158,20 @@ public class JwtTokenUtil {
             return true;
         }
         return false;
+    }
+
+    /**
+     * 获取token的过期时间（秒）
+     */
+    public Long getExpiration() {
+        return expiration;
+    }
+
+    /**
+     * 从token中获取过期时间
+     */
+    public Date getExpiredDateFromToken(String token) {
+        Claims claims = getClaimsFromToken(token);
+        return claims.getExpiration();
     }
 }
